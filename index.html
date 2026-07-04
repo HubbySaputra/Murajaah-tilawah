@@ -1,0 +1,1053 @@
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from 'firebase/auth';
+import { getFirestore, collection, onSnapshot, addDoc, deleteDoc, doc, updateDoc, query } from 'firebase/firestore';
+import {
+  LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell
+} from 'recharts';
+import {
+  BookOpen, Moon, Star, Send, LayoutDashboard, FileText, Search, Filter, Download, Printer, User, LogOut, CheckCircle, AlertCircle, Trash2, Edit, X, ChevronDown, Calendar, Book, Activity, ArrowLeft
+} from 'lucide-react';
+
+// Firebase Setup
+const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-murajaah-app';
+
+// Data Constants
+const SURAHS_ALL = [
+  "Al-Fatihah", "Al-Baqarah", "Ali 'Imran", "An-Nisa'", "Al-Ma'idah", "Al-An'am", "Al-A'raf", "Al-Anfal", "At-Taubah", "Yunus",
+  "Hud", "Yusuf", "Ar-Ra'd", "Ibrahim", "Al-Hijr", "An-Nahl", "Al-Isra'", "Al-Kahf", "Maryam", "Taha",
+  "Al-Anbiya'", "Al-Hajj", "Al-Mu'minun", "An-Nur", "Al-Furqan", "Asy-Syu'ara'", "An-Naml", "Al-Qasas", "Al-'Ankabut", "Ar-Rum",
+  "Luqman", "As-Sajdah", "Al-Ahzab", "Saba'", "Fathir", "Yasin", "As-Saffat", "Sad", "Az-Zumar", "Ghafir",
+  "Fussilat", "Asy-Syura", "Az-Zukhruf", "Ad-Dukhan", "Al-Jasiyah", "Al-Ahqaf", "Muhammad", "Al-Fath", "Al-Hujurat", "Qaf",
+  "Az-Zariyat", "At-Tur", "An-Najm", "Al-Qamar", "Ar-Rahman", "Al-Waqi'ah", "Al-Hadid", "Al-Mujadilah", "Al-Hasyr", "Al-Mumtahanah",
+  "As-Saff", "Al-Jumu'ah", "Al-Munafiqun", "At-Tagabun", "At-Talaq", "At-Tahrim", "Al-Mulk", "Al-Qalam", "Al-Haqqah", "Al-Ma'arij",
+  "Nuh", "Al-Jin", "Al-Muzzammil", "Al-Muddatstsir", "Al-Qiyamah", "Al-Insan", "Al-Mursalat", "An-Naba'", "An-Nazi'at", "'Abasa",
+  "At-Takwir", "Al-Infitar", "Al-Mutaffifin", "Al-Insyiqaq", "Al-Buruj", "At-Tariq", "Al-A'la", "Al-Gasyiyah", "Al-Fajr", "Al-Balad",
+  "Asy-Syams", "Al-Lail", "Ad-Duha", "Asy-Syarh", "At-Tin", "Al-'Alaq", "Al-Qadr", "Al-Bayyinah", "Az-Zalzalah", "Al-'Adiyat",
+  "Al-Qari'ah", "At-Takasur", "Al-'Asr", "Al-Humazah", "Al-Fil", "Quraisy", "Al-Ma'un", "Al-Kausar", "Al-Kafirun", "An-Nasr",
+  "Al-Lahab", "Al-Ikhlas", "Al-Falaq", "An-Nas"
+];
+
+const JUZ_29_SURAHS = [
+  { name: "Al-Mulk", max: 30 }, { name: "Al-Qalam", max: 52 }, { name: "Al-Haqqah", max: 52 },
+  { name: "Al-Ma'arij", max: 44 }, { name: "Nuh", max: 28 }, { name: "Al-Jin", max: 28 },
+  { name: "Al-Muzzammil", max: 20 }, { name: "Al-Muddatstsir", max: 56 }, { name: "Al-Qiyamah", max: 40 },
+  { name: "Al-Insan", max: 31 }, { name: "Al-Mursalat", max: 50 }
+];
+
+const JUZ_30_SURAHS = SURAHS_ALL.slice(77, 114).map(name => ({ name })); // Simplified max ayats for Juz 30 to save space, will rely on user input
+
+const JUZ_1_SURAHS = [
+  { name: "Al-Fatihah", max: 7 },
+  { name: "Al-Baqarah", max: 141 }
+];
+
+const MURAJAAH_GRADES = ["Sangat Lancar", "Lancar", "Cukup", "Perlu Mengulang"];
+const ADZKIYA_OPTIONS = ["Adzkiya Jilid 1", "Adzkiya Jilid 2", "Adzkiya Jilid 3", "Tidak membaca Adzkiya"];
+
+// Colors for charts
+const COLORS = ['#059669', '#10B981', '#34D399', '#6EE7B7', '#F59E0B', '#D97706'];
+
+// Reusable Notification Component
+const Notification = ({ message, type, onClose }) => {
+  if (!message) return null;
+  return (
+    <div className={`fixed top-4 right-4 z-50 p-4 rounded-xl shadow-lg flex items-center space-x-3 transition-all transform translate-y-0 ${type === 'success' ? 'bg-emerald-100 text-emerald-800 border-l-4 border-emerald-500' : 'bg-red-100 text-red-800 border-l-4 border-red-500'}`}>
+      {type === 'success' ? <CheckCircle className="w-6 h-6" /> : <AlertCircle className="w-6 h-6" />}
+      <p className="font-medium">{message}</p>
+      <button onClick={onClose} className="ml-auto text-gray-500 hover:text-gray-700">
+        <X className="w-5 h-5" />
+      </button>
+    </div>
+  );
+};
+
+// Reusable Modal
+const Modal = ({ isOpen, onClose, title, children }) => {
+  if (!isOpen) return null;
+  return (
+    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex justify-center items-center p-4">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto print:shadow-none print:w-full print:max-w-none">
+        <div className="flex justify-between items-center p-6 border-b print:hidden">
+          <h2 className="text-xl font-bold text-emerald-800">{title}</h2>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 rounded-full p-1 hover:bg-gray-100 transition-colors">
+            <X className="w-6 h-6" />
+          </button>
+        </div>
+        <div className="p-6">
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [view, setView] = useState('form'); // 'form', 'login', 'admin'
+  const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false);
+  const [reports, setReports] = useState([]);
+  const [notification, setNotification] = useState(null);
+
+  // Initialize Firebase Auth
+  useEffect(() => {
+    const initAuth = async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (error) {
+        console.error("Auth error:", error);
+      }
+    };
+    initAuth();
+
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Fetch Reports when authenticated
+  useEffect(() => {
+    if (!user) return;
+    const reportsRef = collection(db, 'artifacts', appId, 'public', 'data', 'reports');
+    const q = query(reportsRef); // Fetch all, filtering done client-side as per rules
+
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const fetchedReports = snapshot.docs.map(doc => ({
+        id: doc.id,
+        ...doc.data()
+      }));
+      // Sort by date descending in memory
+      fetchedReports.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      setReports(fetchedReports);
+    }, (error) => {
+      console.error("Error fetching reports:", error);
+      showNotification("Gagal memuat data laporan.", 'error');
+    });
+
+    return () => unsubscribe();
+  }, [user]);
+
+  const showNotification = (message, type = 'success') => {
+    setNotification({ message, type });
+    setTimeout(() => setNotification(null), 5000);
+  };
+
+  const handleAdminLogin = (username, password) => {
+    if (username === 'hubby' && password === 'hubby2003') {
+      setIsAdminLoggedIn(true);
+      setView('admin');
+      showNotification("Selamat datang, Admin!", 'success');
+    } else {
+      showNotification("Username atau password salah.", 'error');
+    }
+  };
+
+  const handleAdminLogout = () => {
+    setIsAdminLoggedIn(false);
+    setView('form');
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 font-sans text-gray-800 selection:bg-emerald-200">
+      <Notification message={notification?.message} type={notification?.type} onClose={() => setNotification(null)} />
+      
+      {view === 'form' && (
+        <PublicForm 
+          onNavigateLogin={() => setView('login')} 
+          onSuccess={(msg) => showNotification(msg, 'success')}
+          db={db}
+          appId={appId}
+          user={user}
+        />
+      )}
+      
+      {view === 'login' && (
+        <AdminLogin 
+          onLogin={handleAdminLogin} 
+          onBack={() => setView('form')} 
+        />
+      )}
+      
+      {view === 'admin' && isAdminLoggedIn && (
+        <AdminDashboard 
+          reports={reports} 
+          onLogout={handleAdminLogout} 
+          db={db}
+          appId={appId}
+          showNotification={showNotification}
+        />
+      )}
+    </div>
+  );
+}
+
+function PublicForm({ onNavigateLogin, onSuccess, db, appId, user }) {
+  const initialFormState = {
+    childName: '', date: new Date().toISOString().split('T')[0], className: '', group: '', teacherName: '',
+    murajaah: { juz: '', surah: '', startAyat: '', endAyat: '', grade: '' },
+    tilawah: { surah: '', startAyat: '', endAyat: '' },
+    adzkiya: { volume: 'Tidak membaca Adzkiya', startPage: '', endPage: '' },
+    notes: ''
+  };
+  const [formData, setFormData] = useState(initialFormState);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const handleNestedChange = (category, field, value) => {
+    setFormData(prev => ({
+      ...prev,
+      [category]: { ...prev[category], [field]: value }
+    }));
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!user) {
+      alert("Menunggu koneksi ke server...");
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const reportsRef = collection(db, 'artifacts', appId, 'public', 'data', 'reports');
+      await addDoc(reportsRef, {
+        ...formData,
+        createdAt: new Date().toISOString()
+      });
+      onSuccess("Alhamdulillah, laporan muraja'ah dan tilawah Ananda berhasil dikirim kepada guru.");
+      setFormData(initialFormState);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (error) {
+      console.error("Error submitting form:", error);
+      alert("Terjadi kesalahan. Silakan coba lagi.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const getSurahOptionsForMurajaah = () => {
+    switch (formData.murajaah.juz) {
+      case '29': return JUZ_29_SURAHS.map(s => s.name);
+      case '30': return JUZ_30_SURAHS.map(s => s.name);
+      case '1': return JUZ_1_SURAHS.map(s => s.name);
+      default: return [];
+    }
+  };
+
+  return (
+    <div className="pb-20">
+      {/* Header */}
+      <header className="bg-emerald-700 text-white shadow-lg relative overflow-hidden">
+        <div className="absolute opacity-10 top-0 left-0 w-full h-full pointer-events-none" style={{ backgroundImage: 'radial-gradient(circle at 1px 1px, white 1px, transparent 0)', backgroundSize: '24px 24px' }}></div>
+        <div className="max-w-4xl mx-auto px-4 py-8 relative z-10">
+          <div className="flex justify-between items-start">
+            <div>
+              <div className="flex items-center space-x-3 mb-2">
+                <BookOpen className="w-8 h-8 text-amber-400" />
+                <h1 className="text-2xl md:text-3xl font-bold">Buku Penghubung</h1>
+              </div>
+              <p className="text-emerald-100 text-sm md:text-base opacity-90">Laporan Harian Muraja'ah & Tilawah Al-Qur'an Ananda</p>
+            </div>
+            <button onClick={onNavigateLogin} className="text-emerald-100 hover:text-white transition-colors p-2 rounded-lg hover:bg-emerald-600 flex flex-col items-center group">
+              <User className="w-5 h-5 mb-1 group-hover:scale-110 transition-transform" />
+              <span className="text-[10px] font-medium tracking-wide">GURU</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Form Container */}
+      <main className="max-w-3xl mx-auto px-4 -mt-6 relative z-20">
+        <div className="bg-white rounded-2xl shadow-xl overflow-hidden ring-1 ring-gray-100">
+          <div className="h-2 bg-gradient-to-r from-emerald-400 via-emerald-600 to-emerald-800"></div>
+          
+          <form onSubmit={handleSubmit} className="p-6 md:p-8 space-y-10">
+            
+            {/* Identitas Section */}
+            <section className="space-y-6">
+              <div className="flex items-center space-x-2 text-emerald-800 border-b border-gray-100 pb-2">
+                <User className="w-5 h-5 text-amber-500" />
+                <h2 className="text-lg font-bold">Identitas Ananda</h2>
+              </div>
+              
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-2">
+                  <label className="text-sm font-semibold text-gray-700">Nama Lengkap Ananda *</label>
+                  <input required type="text" value={formData.childName} onChange={e => setFormData({...formData, childName: e.target.value})} className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-all" placeholder="Contoh: Ahmad Fatih" />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-sm font-semibold text-gray-700">Tanggal Laporan *</label>
+                  <input required type="date" value={formData.date} onChange={e => setFormData({...formData, date: e.target.value})} className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-all" />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-sm font-semibold text-gray-700">Kelas *</label>
+                  <input required type="text" value={formData.className} onChange={e => setFormData({...formData, className: e.target.value})} className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-all" placeholder="Contoh: 1A" />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-sm font-semibold text-gray-700">Kelompok *</label>
+                  <input required type="text" value={formData.group} onChange={e => setFormData({...formData, group: e.target.value})} className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-all" placeholder="Contoh: Kelompok Utsman" />
+                </div>
+                <div className="space-y-2 md:col-span-2">
+                  <label className="text-sm font-semibold text-gray-700">Nama Guru Pengampu *</label>
+                  <input required type="text" value={formData.teacherName} onChange={e => setFormData({...formData, teacherName: e.target.value})} className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-all" placeholder="Nama Ustadz/Ustadzah" />
+                </div>
+              </div>
+            </section>
+
+            {}
+            <section className="space-y-6 bg-emerald-50/50 p-6 rounded-2xl border border-emerald-100">
+              <div className="flex items-center space-x-2 text-emerald-800 border-b border-emerald-200 pb-2">
+                <BookOpen className="w-5 h-5 text-amber-500" />
+                <h2 className="text-lg font-bold">Laporan Muraja'ah</h2>
+              </div>
+              
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-2">
+                  <label className="text-sm font-semibold text-gray-700">Pilih Juz *</label>
+                  <select required value={formData.murajaah.juz} onChange={e => { handleNestedChange('murajaah', 'juz', e.target.value); handleNestedChange('murajaah', 'surah', ''); }} className="w-full p-3 bg-white border border-emerald-200 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-all">
+                    <option value="" disabled>-- Pilih Juz --</option>
+                    <option value="30">Juz 30 (Juz 'Amma)</option>
+                    <option value="29">Juz 29</option>
+                    <option value="1">Juz 1</option>
+                  </select>
+                </div>
+
+                {formData.murajaah.juz && (
+                  <div className="space-y-2">
+                    <label className="text-sm font-semibold text-gray-700">Pilih Surat *</label>
+                    <select required value={formData.murajaah.surah} onChange={e => handleNestedChange('murajaah', 'surah', e.target.value)} className="w-full p-3 bg-white border border-emerald-200 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-all">
+                      <option value="" disabled>-- Pilih Surat --</option>
+                      {getSurahOptionsForMurajaah().map(surah => (
+                        <option key={surah} value={surah}>{surah}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {formData.murajaah.surah && (
+                  <div className="space-y-2 md:col-span-2">
+                    <label className="text-sm font-semibold text-gray-700">Rentang Ayat Dibaca *</label>
+                    <div className="flex items-center space-x-4">
+                      <div className="flex-1 flex items-center bg-white border border-emerald-200 rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500">
+                         <span className="px-3 text-sm text-gray-500 bg-gray-50 border-r border-emerald-200 h-full flex items-center">Dari Ayat</span>
+                         <input required type="number" min="1" value={formData.murajaah.startAyat} onChange={e => handleNestedChange('murajaah', 'startAyat', e.target.value)} className="w-full p-3 focus:outline-none" placeholder="1" />
+                      </div>
+                      <span className="text-gray-400 font-medium">-</span>
+                      <div className="flex-1 flex items-center bg-white border border-emerald-200 rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500">
+                         <span className="px-3 text-sm text-gray-500 bg-gray-50 border-r border-emerald-200 h-full flex items-center">Sampai</span>
+                         <input required type="number" min="1" value={formData.murajaah.endAyat} onChange={e => handleNestedChange('murajaah', 'endAyat', e.target.value)} className="w-full p-3 focus:outline-none" placeholder="10" />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2 md:col-span-2 mt-2">
+                  <label className="text-sm font-semibold text-gray-700">Nilai Muraja'ah di Rumah *</label>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    {MURAJAAH_GRADES.map(grade => (
+                      <label key={grade} className={`flex items-center justify-center p-3 rounded-xl border cursor-pointer transition-all ${formData.murajaah.grade === grade ? 'bg-emerald-600 text-white border-emerald-600 shadow-md transform scale-[1.02]' : 'bg-white border-gray-200 text-gray-600 hover:bg-emerald-50 hover:border-emerald-200'}`}>
+                        <input type="radio" name="murajaahGrade" value={grade} required checked={formData.murajaah.grade === grade} onChange={e => handleNestedChange('murajaah', 'grade', e.target.value)} className="hidden" />
+                        <span className="text-sm font-medium text-center">{grade}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {}
+            <section className="space-y-6">
+              <div className="flex items-center space-x-2 text-emerald-800 border-b border-gray-100 pb-2">
+                <Moon className="w-5 h-5 text-amber-500" />
+                <h2 className="text-lg font-bold">Laporan Tilawah (Membaca Al-Qur'an Baru)</h2>
+              </div>
+              
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-2 md:col-span-2">
+                  <label className="text-sm font-semibold text-gray-700">Nama Surat</label>
+                  <select value={formData.tilawah.surah} onChange={e => handleNestedChange('tilawah', 'surah', e.target.value)} className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-all">
+                    <option value="">-- Pilih Surat --</option>
+                    {SURAHS_ALL.map((surah, idx) => (
+                      <option key={idx} value={surah}>{idx + 1}. {surah}</option>
+                    ))}
+                  </select>
+                </div>
+
+                {formData.tilawah.surah && (
+                  <div className="space-y-2 md:col-span-2">
+                    <label className="text-sm font-semibold text-gray-700">Rentang Ayat Dibaca</label>
+                    <div className="flex items-center space-x-4">
+                       <div className="flex-1 flex items-center bg-gray-50 border border-gray-200 rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500 focus-within:bg-white transition-all">
+                         <span className="px-3 text-sm text-gray-500 border-r border-gray-200 h-full flex items-center">Ayat Mulai</span>
+                         <input type="number" min="1" value={formData.tilawah.startAyat} onChange={e => handleNestedChange('tilawah', 'startAyat', e.target.value)} className="w-full p-3 bg-transparent focus:outline-none" placeholder="1" />
+                      </div>
+                      <span className="text-gray-400 font-medium">-</span>
+                      <div className="flex-1 flex items-center bg-gray-50 border border-gray-200 rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500 focus-within:bg-white transition-all">
+                         <span className="px-3 text-sm text-gray-500 border-r border-gray-200 h-full flex items-center">Selesai</span>
+                         <input type="number" min="1" value={formData.tilawah.endAyat} onChange={e => handleNestedChange('tilawah', 'endAyat', e.target.value)} className="w-full p-3 bg-transparent focus:outline-none" placeholder="10" />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {}
+            <section className="space-y-6">
+              <div className="flex items-center space-x-2 text-emerald-800 border-b border-gray-100 pb-2">
+                <Star className="w-5 h-5 text-amber-500" />
+                <h2 className="text-lg font-bold">Laporan Buku Adzkiya</h2>
+              </div>
+              
+              <div className="grid grid-cols-1 gap-6">
+                <div className="space-y-2">
+                  <label className="text-sm font-semibold text-gray-700">Pilih Jilid Adzkiya</label>
+                  <select value={formData.adzkiya.volume} onChange={e => handleNestedChange('adzkiya', 'volume', e.target.value)} className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-all">
+                    {ADZKIYA_OPTIONS.map(opt => (
+                      <option key={opt} value={opt}>{opt}</option>
+                    ))}
+                  </select>
+                </div>
+
+                {formData.adzkiya.volume !== 'Tidak membaca Adzkiya' && (
+                   <div className="space-y-2">
+                    <label className="text-sm font-semibold text-gray-700">Halaman Dibaca</label>
+                    <div className="flex items-center space-x-4">
+                       <div className="flex-1 flex items-center bg-gray-50 border border-gray-200 rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500 focus-within:bg-white transition-all">
+                         <span className="px-3 text-sm text-gray-500 border-r border-gray-200 h-full flex items-center">Hal. Mulai</span>
+                         <input type="number" min="1" value={formData.adzkiya.startPage} onChange={e => handleNestedChange('adzkiya', 'startPage', e.target.value)} className="w-full p-3 bg-transparent focus:outline-none" placeholder="1" />
+                      </div>
+                      <span className="text-gray-400 font-medium">-</span>
+                      <div className="flex-1 flex items-center bg-gray-50 border border-gray-200 rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500 focus-within:bg-white transition-all">
+                         <span className="px-3 text-sm text-gray-500 border-r border-gray-200 h-full flex items-center">Selesai</span>
+                         <input type="number" min="1" value={formData.adzkiya.endPage} onChange={e => handleNestedChange('adzkiya', 'endPage', e.target.value)} className="w-full p-3 bg-transparent focus:outline-none" placeholder="2" />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            <section className="space-y-2">
+              <label className="text-sm font-semibold text-gray-700">Catatan Orang Tua (Opsional)</label>
+              <textarea value={formData.notes} onChange={e => setFormData({...formData, notes: e.target.value})} rows="3" className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-all resize-none" placeholder="Tuliskan catatan khusus untuk guru jika ada..."></textarea>
+            </section>
+
+            <div className="pt-4">
+              <button disabled={isSubmitting} type="submit" className="w-full bg-gradient-to-r from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 text-white font-bold py-4 rounded-xl shadow-lg hover:shadow-emerald-500/30 transition-all flex items-center justify-center space-x-2 disabled:opacity-70">
+                {isSubmitting ? (
+                  <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-white"></div>
+                ) : (
+                  <>
+                    <Send className="w-5 h-5" />
+                    <span>Kirim Laporan Ananda</span>
+                  </>
+                )}
+              </button>
+              <p className="text-center text-xs text-gray-400 mt-4">Jazakumullah khairan katsiran atas bimbingan Ayah/Bunda di rumah.</p>
+            </div>
+          </form>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function AdminLogin({ onLogin, onBack }) {
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    onLogin(username, password);
+  };
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-emerald-900 px-4 relative overflow-hidden">
+      {/* Background patterns */}
+      <div className="absolute inset-0 opacity-10">
+        <div className="absolute top-10 left-10 w-32 h-32 rounded-full border-4 border-amber-400"></div>
+        <div className="absolute bottom-20 right-20 w-64 h-64 rounded-full border-4 border-emerald-400"></div>
+      </div>
+      
+      <div className="bg-white p-8 md:p-10 rounded-3xl shadow-2xl w-full max-w-md relative z-10">
+        <button onClick={onBack} className="absolute top-6 left-6 text-gray-400 hover:text-emerald-600 transition-colors">
+          <ArrowLeft className="w-6 h-6" />
+        </button>
+        
+        <div className="text-center mb-10 mt-4">
+          <div className="mx-auto w-16 h-16 bg-emerald-100 text-emerald-700 rounded-full flex items-center justify-center mb-4">
+             <BookOpen className="w-8 h-8" />
+          </div>
+          <h2 className="text-2xl font-bold text-gray-800">Admin Area</h2>
+          <p className="text-gray-500 text-sm mt-1">Silakan login untuk mengelola data</p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-6">
+          <div className="space-y-2">
+            <label className="text-sm font-semibold text-gray-700">Username</label>
+            <div className="relative">
+              <User className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
+              <input required type="text" value={username} onChange={(e) => setUsername(e.target.value)} className="w-full pl-10 p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-all outline-none" placeholder="Masukkan username" />
+            </div>
+          </div>
+          <div className="space-y-2">
+            <label className="text-sm font-semibold text-gray-700">Password</label>
+            <div className="relative">
+               <span className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 font-bold tracking-widest">***</span>
+              <input required type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full pl-10 p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-all outline-none" placeholder="Masukkan password" />
+            </div>
+          </div>
+          <button type="submit" className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl shadow-lg transition-all pt-3">
+            Masuk ke Dashboard
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function AdminDashboard({ reports, onLogout, db, appId, showNotification }) {
+  const [activeTab, setActiveTab] = useState('dashboard'); // dashboard, laporan, rekap
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+
+  const navItems = [
+    { id: 'dashboard', label: 'Dashboard Utama', icon: LayoutDashboard },
+    { id: 'laporan', label: 'Data Laporan', icon: FileText },
+    { id: 'rekap', label: 'Rekap & Grafik', icon: Activity },
+  ];
+
+  const handlePrint = () => {
+    window.print();
+  };
+
+  return (
+    <div className="flex h-screen bg-gray-50 overflow-hidden">
+      {/* Mobile Sidebar Overlay */}
+      {isSidebarOpen && (
+        <div className="fixed inset-0 bg-black/50 z-40 lg:hidden" onClick={() => setIsSidebarOpen(false)}></div>
+      )}
+
+      {/* Sidebar */}
+      <aside className={`fixed inset-y-0 left-0 z-50 w-64 bg-emerald-800 text-white transform transition-transform duration-300 lg:relative lg:translate-x-0 ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'} print:hidden flex flex-col`}>
+        <div className="p-6 border-b border-emerald-700/50 flex items-center justify-between">
+          <div className="flex items-center space-x-3">
+            <BookOpen className="w-8 h-8 text-amber-400" />
+            <span className="text-xl font-bold">Admin Panel</span>
+          </div>
+          <button onClick={() => setIsSidebarOpen(false)} className="lg:hidden text-emerald-200">
+            <X className="w-6 h-6" />
+          </button>
+        </div>
+        
+        <nav className="flex-1 p-4 space-y-2">
+          {navItems.map(item => (
+            <button key={item.id} onClick={() => { setActiveTab(item.id); setIsSidebarOpen(false); }} className={`w-full flex items-center space-x-3 px-4 py-3 rounded-xl transition-colors ${activeTab === item.id ? 'bg-emerald-700 text-white shadow-inner' : 'text-emerald-100 hover:bg-emerald-700/50'}`}>
+              <item.icon className="w-5 h-5" />
+              <span className="font-medium">{item.label}</span>
+            </button>
+          ))}
+        </nav>
+
+        <div className="p-4 border-t border-emerald-700/50">
+           <button onClick={onLogout} className="w-full flex items-center justify-center space-x-2 px-4 py-3 rounded-xl bg-red-500/20 text-red-100 hover:bg-red-500/40 transition-colors">
+            <LogOut className="w-5 h-5" />
+            <span>Keluar</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <main className="flex-1 flex flex-col h-full overflow-hidden relative">
+        {/* Header (Mobile & Actions) */}
+        <header className="bg-white shadow-sm z-30 p-4 flex items-center justify-between print:hidden">
+          <div className="flex items-center">
+             <button onClick={() => setIsSidebarOpen(true)} className="p-2 mr-2 text-gray-500 hover:bg-gray-100 rounded-lg lg:hidden">
+                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16"></path></svg>
+             </button>
+             <h2 className="text-xl font-bold text-gray-800 capitalize hidden sm:block">
+                {navItems.find(i => i.id === activeTab)?.label}
+             </h2>
+          </div>
+          <div className="flex items-center space-x-2">
+             <button onClick={handlePrint} className="p-2 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-lg transition-colors tooltip" title="Cetak / PDF">
+               <Printer className="w-5 h-5" />
+             </button>
+          </div>
+        </header>
+
+        {/* Scrollable Content Area */}
+        <div className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8 custom-scrollbar">
+          {activeTab === 'dashboard' && <AdminHome reports={reports} />}
+          {activeTab === 'laporan' && <AdminReportsList reports={reports} db={db} appId={appId} showNotification={showNotification} />}
+          {activeTab === 'rekap' && <AdminStudentProgress reports={reports} />}
+        </div>
+      </main>
+      
+      {/* Print Styles Injection */}
+      <style>{`
+        @media print {
+          body { background-color: white; color: black; }
+          .print\\:hidden { display: none !important; }
+          .custom-scrollbar { overflow: visible !important; }
+        }
+      `}</style>
+    </div>
+  );
+}
+
+function AdminHome({ reports }) {
+  // Compute Stats
+  const today = new Date().toISOString().split('T')[0];
+  const todayReports = reports.filter(r => r.date === today);
+  const uniqueStudentsToday = new Set(todayReports.map(r => r.childName)).size;
+  
+  const totalMurajaah = reports.filter(r => r.murajaah?.surah).length;
+  const totalTilawah = reports.filter(r => r.tilawah?.surah).length;
+
+  // Chart Data: Reports per day for the last 7 days
+  const last7DaysData = useMemo(() => {
+    const data = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      const dateStr = d.toISOString().split('T')[0];
+      const count = reports.filter(r => r.date === dateStr).length;
+      data.push({ name: d.toLocaleDateString('id-ID', { weekday: 'short' }), count });
+    }
+    return data;
+  }, [reports]);
+
+  // Chart Data: Murajaah Grades distribution
+  const gradeDistribution = useMemo(() => {
+    const counts = {};
+    reports.forEach(r => {
+      if (r.murajaah?.grade) {
+        counts[r.murajaah.grade] = (counts[r.murajaah.grade] || 0) + 1;
+      }
+    });
+    return Object.keys(counts).map(key => ({ name: key, value: counts[key] }));
+  }, [reports]);
+
+  return (
+    <div className="space-y-6">
+      {/* Top Stats Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard icon={<Calendar className="w-8 h-8 text-blue-500" />} title="Laporan Hari Ini" value={todayReports.length} subtitle={`${uniqueStudentsToday} santri lapor`} />
+        <StatCard icon={<BookOpen className="w-8 h-8 text-emerald-500" />} title="Total Muraja'ah" value={totalMurajaah} subtitle="Seluruh data tersimpan" />
+        <StatCard icon={<Moon className="w-8 h-8 text-indigo-500" />} title="Total Tilawah" value={totalTilawah} subtitle="Seluruh data tersimpan" />
+        <StatCard icon={<User className="w-8 h-8 text-amber-500" />} title="Total Santri (Unik)" value={new Set(reports.map(r => r.childName)).size} subtitle="Terdaftar di laporan" />
+      </div>
+
+      {/* Charts Section */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+          <h3 className="text-lg font-bold text-gray-800 mb-4">Grafik Laporan 7 Hari Terakhir</h3>
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={last7DaysData}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
+                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#6B7280'}} />
+                <YAxis axisLine={false} tickLine={false} tick={{fill: '#6B7280'}} allowDecimals={false} />
+                <RechartsTooltip cursor={{fill: '#F3F4F6'}} contentStyle={{borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)'}} />
+                <Bar dataKey="count" fill="#10B981" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+          <h3 className="text-lg font-bold text-gray-800 mb-4">Kualitas Muraja'ah (Seluruh Data)</h3>
+          <div className="h-64 flex justify-center items-center">
+            {gradeDistribution.length > 0 ? (
+               <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie data={gradeDistribution} cx="50%" cy="50%" innerRadius={60} outerRadius={90} paddingAngle={5} dataKey="value">
+                      {gradeDistribution.map((entry, index) => (
+                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                      ))}
+                    </Pie>
+                    <RechartsTooltip contentStyle={{borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)'}} />
+                    <Legend verticalAlign="bottom" height={36} iconType="circle" />
+                  </PieChart>
+                </ResponsiveContainer>
+            ) : (
+              <p className="text-gray-400">Belum ada data nilai</p>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StatCard({ icon, title, value, subtitle }) {
+  return (
+    <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 flex items-center space-x-4 hover:shadow-md transition-shadow">
+      <div className="p-3 bg-gray-50 rounded-xl">{icon}</div>
+      <div>
+        <p className="text-sm font-medium text-gray-500">{title}</p>
+        <p className="text-2xl font-bold text-gray-800">{value}</p>
+        <p className="text-xs text-gray-400 mt-1">{subtitle}</p>
+      </div>
+    </div>
+  );
+}
+
+function AdminReportsList({ reports, db, appId, showNotification }) {
+  const [searchTerm, setSearchTerm] = useState('');
+  const [dateFilter, setDateFilter] = useState('');
+  const [classFilter, setClassFilter] = useState('');
+  
+  // Data for editing
+  const [editingReport, setEditingReport] = useState(null);
+
+  // Derived unique classes for filter
+  const uniqueClasses = useMemo(() => Array.from(new Set(reports.map(r => r.className))).filter(Boolean), [reports]);
+
+  const filteredReports = useMemo(() => {
+    return reports.filter(r => {
+      const matchSearch = r.childName?.toLowerCase().includes(searchTerm.toLowerCase()) || 
+                          r.teacherName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                          r.group?.toLowerCase().includes(searchTerm.toLowerCase());
+      const matchDate = dateFilter ? r.date === dateFilter : true;
+      const matchClass = classFilter ? r.className === classFilter : true;
+      return matchSearch && matchDate && matchClass;
+    });
+  }, [reports, searchTerm, dateFilter, classFilter]);
+
+  const handleDelete = async (id) => {
+    if (window.confirm("Yakin ingin menghapus laporan ini? Data yang dihapus tidak dapat dikembalikan.")) {
+      try {
+        await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'reports', id));
+        showNotification("Laporan berhasil dihapus.");
+      } catch (error) {
+        console.error("Error deleting:", error);
+        showNotification("Gagal menghapus laporan.", "error");
+      }
+    }
+  };
+
+  const handleUpdate = async (e) => {
+    e.preventDefault();
+    try {
+      const { id, ...dataToUpdate } = editingReport;
+      await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'reports', id), dataToUpdate);
+      showNotification("Laporan berhasil diupdate.");
+      setEditingReport(null);
+    } catch (error) {
+      console.error("Error updating:", error);
+      showNotification("Gagal mengupdate laporan.", "error");
+    }
+  };
+
+  const exportToCSV = () => {
+    if (filteredReports.length === 0) {
+      showNotification("Tidak ada data untuk diekspor", "error");
+      return;
+    }
+    
+    const headers = ["Tanggal", "Nama Anak", "Kelas", "Kelompok", "Guru", "Muraja'ah Juz", "Muraja'ah Surat", "Ayat Muraja'ah", "Nilai Muraja'ah", "Tilawah Surat", "Ayat Tilawah", "Adzkiya Jilid", "Hal Adzkiya", "Catatan"];
+    
+    const csvContent = [
+      headers.join(","),
+      ...filteredReports.map(r => {
+        return [
+          r.date, `"${r.childName || ''}"`, `"${r.className || ''}"`, `"${r.group || ''}"`, `"${r.teacherName || ''}"`,
+          r.murajaah?.juz || '', `"${r.murajaah?.surah || ''}"`, `"${r.murajaah?.startAyat ? `${r.murajaah.startAyat}-${r.murajaah.endAyat}` : ''}"`, `"${r.murajaah?.grade || ''}"`,
+          `"${r.tilawah?.surah || ''}"`, `"${r.tilawah?.startAyat ? `${r.tilawah.startAyat}-${r.tilawah.endAyat}` : ''}"`,
+          `"${r.adzkiya?.volume || ''}"`, `"${r.adzkiya?.startPage ? `${r.adzkiya.startPage}-${r.adzkiya.endPage}` : ''}"`,
+          `"${(r.notes || '').replace(/"/g, '""')}"`
+        ].join(",");
+      })
+    ].join("\n");
+
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement("a");
+    const url = URL.createObjectURL(blob);
+    link.setAttribute("href", url);
+    link.setAttribute("download", `laporan_murajaah_${new Date().toISOString().split('T')[0]}.csv`);
+    link.style.visibility = 'hidden';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  return (
+    <div className="bg-white rounded-2xl shadow-sm border border-gray-100 flex flex-col h-[calc(100vh-100px)]">
+      {/* Toolbar */}
+      <div className="p-4 border-b border-gray-100 flex flex-col md:flex-row gap-4 items-center justify-between bg-gray-50/50 rounded-t-2xl">
+        <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
+            <input type="text" placeholder="Cari nama, guru, kel..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="pl-9 pr-4 py-2 border border-gray-200 rounded-lg text-sm w-full sm:w-64 focus:ring-2 focus:ring-emerald-500 outline-none" />
+          </div>
+          <input type="date" value={dateFilter} onChange={e => setDateFilter(e.target.value)} className="px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 outline-none text-gray-600" />
+          <select value={classFilter} onChange={e => setClassFilter(e.target.value)} className="px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 outline-none text-gray-600">
+            <option value="">Semua Kelas</option>
+            {uniqueClasses.map(c => <option key={c} value={c}>{c}</option>)}
+          </select>
+        </div>
+        <div className="flex items-center space-x-2 w-full md:w-auto">
+          <button onClick={exportToCSV} className="flex-1 md:flex-none flex items-center justify-center space-x-2 bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-emerald-700 transition-colors">
+            <Download className="w-4 h-4" /> <span>Excel (CSV)</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Table Container */}
+      <div className="flex-1 overflow-auto">
+        <table className="w-full text-left border-collapse min-w-[1000px]">
+          <thead className="bg-gray-50 sticky top-0 z-10 shadow-sm text-gray-600 text-xs uppercase tracking-wider">
+            <tr>
+              <th className="p-4 font-semibold">Tgl</th>
+              <th className="p-4 font-semibold">Nama Anak</th>
+              <th className="p-4 font-semibold">Detail Muraja'ah</th>
+              <th className="p-4 font-semibold">Detail Tilawah</th>
+              <th className="p-4 font-semibold">Adzkiya</th>
+              <th className="p-4 font-semibold text-center print:hidden">Aksi</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100 text-sm">
+            {filteredReports.map(report => (
+              <tr key={report.id} className="hover:bg-emerald-50/50 transition-colors">
+                <td className="p-4 text-gray-500 whitespace-nowrap">{report.date}</td>
+                <td className="p-4">
+                  <p className="font-bold text-gray-800">{report.childName}</p>
+                  <p className="text-xs text-gray-500">{report.className} • {report.group}</p>
+                  <p className="text-[10px] text-emerald-600 bg-emerald-100 inline-block px-2 py-0.5 rounded-full mt-1">G: {report.teacherName}</p>
+                </td>
+                <td className="p-4 max-w-xs">
+                  {report.murajaah?.surah ? (
+                    <div>
+                      <span className="font-medium text-emerald-700">{report.murajaah.surah}</span>
+                      <span className="text-gray-500 text-xs ml-1">({report.murajaah.startAyat}-{report.murajaah.endAyat})</span>
+                      <div className="mt-1 flex items-center">
+                        <span className={`text-[10px] px-2 py-0.5 rounded-full border font-medium ${
+                          report.murajaah.grade === 'Sangat Lancar' ? 'bg-green-100 border-green-200 text-green-700' :
+                          report.murajaah.grade === 'Lancar' ? 'bg-emerald-100 border-emerald-200 text-emerald-700' :
+                          report.murajaah.grade === 'Cukup' ? 'bg-yellow-100 border-yellow-200 text-yellow-700' :
+                          'bg-red-100 border-red-200 text-red-700'
+                        }`}>{report.murajaah.grade}</span>
+                      </div>
+                    </div>
+                  ) : <span className="text-gray-300 italic">-</span>}
+                </td>
+                <td className="p-4 max-w-xs">
+                  {report.tilawah?.surah ? (
+                    <div>
+                       <span className="font-medium text-indigo-700">{report.tilawah.surah}</span>
+                       {report.tilawah.startAyat && <span className="text-gray-500 text-xs ml-1">({report.tilawah.startAyat}-{report.tilawah.endAyat})</span>}
+                    </div>
+                  ) : <span className="text-gray-300 italic">-</span>}
+                </td>
+                <td className="p-4 max-w-xs">
+                   {report.adzkiya?.volume !== 'Tidak membaca Adzkiya' && report.adzkiya?.volume ? (
+                    <div>
+                       <span className="font-medium text-amber-600">{report.adzkiya.volume}</span>
+                       {report.adzkiya.startPage && <span className="text-gray-500 text-xs block">Hal: {report.adzkiya.startPage}-{report.adzkiya.endPage}</span>}
+                    </div>
+                  ) : <span className="text-gray-300 italic">-</span>}
+                </td>
+                <td className="p-4 text-center print:hidden">
+                  <div className="flex items-center justify-center space-x-2 opacity-0 group-hover:opacity-100 transition-opacity" style={{opacity: 1}}>
+                    <button onClick={() => setEditingReport(report)} className="p-1.5 text-blue-600 bg-blue-50 rounded hover:bg-blue-100 transition-colors" title="Edit">
+                      <Edit className="w-4 h-4" />
+                    </button>
+                    <button onClick={() => handleDelete(report.id)} className="p-1.5 text-red-600 bg-red-50 rounded hover:bg-red-100 transition-colors" title="Hapus">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+            {filteredReports.length === 0 && (
+              <tr>
+                <td colSpan="6" className="p-8 text-center text-gray-400">
+                  <div className="flex flex-col items-center justify-center">
+                    <FileText className="w-12 h-12 mb-2 text-gray-200" />
+                    <p>Tidak ada data laporan ditemukan.</p>
+                  </div>
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {}
+      <Modal isOpen={!!editingReport} onClose={() => setEditingReport(null)} title="Edit Laporan">
+        {editingReport && (
+          <form onSubmit={handleUpdate} className="space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="text-xs font-semibold text-gray-600">Nama Anak</label>
+                <input required type="text" value={editingReport.childName} onChange={e => setEditingReport({...editingReport, childName: e.target.value})} className="w-full p-2 border rounded text-sm" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-gray-600">Tanggal</label>
+                <input required type="date" value={editingReport.date} onChange={e => setEditingReport({...editingReport, date: e.target.value})} className="w-full p-2 border rounded text-sm" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-gray-600">Surat Muraja'ah</label>
+                <input type="text" value={editingReport.murajaah?.surah || ''} onChange={e => setEditingReport({...editingReport, murajaah: {...editingReport.murajaah, surah: e.target.value}})} className="w-full p-2 border rounded text-sm" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-gray-600">Nilai Muraja'ah</label>
+                <select value={editingReport.murajaah?.grade || ''} onChange={e => setEditingReport({...editingReport, murajaah: {...editingReport.murajaah, grade: e.target.value}})} className="w-full p-2 border rounded text-sm">
+                  <option value="">Pilih</option>
+                  {MURAJAAH_GRADES.map(g => <option key={g} value={g}>{g}</option>)}
+                </select>
+              </div>
+              {/* Add more fields here as needed for quick edit, keeping it simple for now to avoid huge modal */}
+            </div>
+            <div className="pt-4 flex justify-end space-x-2">
+              <button type="button" onClick={() => setEditingReport(null)} className="px-4 py-2 text-gray-600 bg-gray-100 rounded-lg text-sm font-medium">Batal</button>
+              <button type="submit" className="px-4 py-2 text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg text-sm font-medium">Simpan Perubahan</button>
+            </div>
+          </form>
+        )}
+      </Modal>
+    </div>
+  );
+}
+
+function AdminStudentProgress({ reports }) {
+  const [selectedStudent, setSelectedStudent] = useState('');
+  
+  // Get unique students
+  const students = useMemo(() => {
+    const map = new Map();
+    reports.forEach(r => {
+      if (r.childName && !map.has(r.childName)) {
+        map.set(r.childName, { name: r.childName, class: r.className, group: r.group });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [reports]);
+
+  const studentReports = useMemo(() => {
+    if (!selectedStudent) return [];
+    return reports.filter(r => r.childName === selectedStudent).sort((a, b) => new Date(a.date) - new Date(b.date));
+  }, [selectedStudent, reports]);
+
+  // Data for chart
+  const progressData = useMemo(() => {
+    return studentReports.map(r => {
+      let gradeScore = 0;
+      if (r.murajaah?.grade === 'Sangat Lancar') gradeScore = 4;
+      else if (r.murajaah?.grade === 'Lancar') gradeScore = 3;
+      else if (r.murajaah?.grade === 'Cukup') gradeScore = 2;
+      else if (r.murajaah?.grade === 'Perlu Mengulang') gradeScore = 1;
+
+      return {
+        date: r.date,
+        gradeScore,
+        surahMurajaah: r.murajaah?.surah,
+        surahTilawah: r.tilawah?.surah
+      };
+    });
+  }, [studentReports]);
+
+  return (
+    <div className="space-y-6">
+      <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 print:shadow-none print:border-none print:p-0">
+        
+        {/* Selector Header */}
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8 print:hidden">
+          <div className="w-full md:w-1/2 lg:w-1/3 space-y-2">
+            <label className="text-sm font-bold text-gray-700">Pilih Santri untuk Melihat Rekap</label>
+            <select value={selectedStudent} onChange={e => setSelectedStudent(e.target.value)} className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none">
+              <option value="">-- Ketik atau Pilih Nama Santri --</option>
+              {students.map(s => (
+                <option key={s.name} value={s.name}>{s.name} ({s.class})</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {selectedStudent ? (
+          <div className="space-y-8 printable-area">
+            {/* Student Header for Print */}
+            <div className="border-b-2 border-emerald-500 pb-4 mb-6">
+              <h2 className="text-2xl font-bold text-emerald-800">Laporan Perkembangan Santri</h2>
+              <div className="flex gap-6 mt-2 text-gray-600 text-sm">
+                <p><strong>Nama:</strong> {selectedStudent}</p>
+                <p><strong>Kelas:</strong> {students.find(s=>s.name === selectedStudent)?.class}</p>
+                <p><strong>Kelompok:</strong> {students.find(s=>s.name === selectedStudent)?.group}</p>
+                <p><strong>Total Laporan:</strong> {studentReports.length}</p>
+              </div>
+            </div>
+
+            {/* Chart */}
+            {progressData.length > 0 && (
+              <div className="h-64 mb-8">
+                <h3 className="text-sm font-bold text-gray-500 mb-4 text-center">Grafik Konsistensi & Kualitas Muraja'ah (4: Sangat Lancar - 1: Perlu Mengulang)</h3>
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={progressData}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                    <XAxis dataKey="date" tick={{fontSize: 10}} />
+                    <YAxis domain={[0, 4]} ticks={[0,1,2,3,4]} tick={{fontSize: 12}} />
+                    <RechartsTooltip />
+                    <Line type="monotone" dataKey="gradeScore" stroke="#10B981" strokeWidth={3} dot={{r: 4, fill: '#059669', strokeWidth: 2, stroke: '#fff'}} />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+
+            {/* Detailed History Table */}
+            <div>
+              <h3 className="text-lg font-bold text-gray-800 mb-4">Riwayat Detail Laporan</h3>
+              <div className="overflow-x-auto border border-gray-200 rounded-xl">
+                <table className="w-full text-sm text-left">
+                  <thead className="bg-gray-100 text-gray-700">
+                    <tr>
+                      <th className="p-3">Tanggal</th>
+                      <th className="p-3">Guru</th>
+                      <th className="p-3">Muraja'ah (Surat & Ayat)</th>
+                      <th className="p-3">Nilai</th>
+                      <th className="p-3">Tilawah Baru</th>
+                      <th className="p-3">Catatan</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {studentReports.map(report => (
+                      <tr key={report.id} className="hover:bg-gray-50">
+                        <td className="p-3 whitespace-nowrap">{report.date}</td>
+                        <td className="p-3 text-xs">{report.teacherName}</td>
+                        <td className="p-3 font-medium text-emerald-700">
+                          {report.murajaah?.surah ? `${report.murajaah.surah} (${report.murajaah.startAyat}-${report.murajaah.endAyat})` : '-'}
+                        </td>
+                        <td className="p-3">{report.murajaah?.grade || '-'}</td>
+                        <td className="p-3 text-indigo-600">
+                           {report.tilawah?.surah ? `${report.tilawah.surah} (${report.tilawah.startAyat}-${report.tilawah.endAyat})` : '-'}
+                        </td>
+                        <td className="p-3 text-xs italic text-gray-500 max-w-[200px] truncate" title={report.notes}>{report.notes || '-'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            
+            <div className="hidden print:block mt-8 text-center text-sm text-gray-500">
+              <p>Dicetak pada: {new Date().toLocaleDateString('id-ID')}</p>
+            </div>
+          </div>
+        ) : (
+          <div className="h-64 flex flex-col items-center justify-center text-gray-400 border-2 border-dashed border-gray-200 rounded-xl">
+             <User className="w-12 h-12 mb-2 text-gray-300" />
+             <p>Pilih santri untuk melihat rekap perkembangan.</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
